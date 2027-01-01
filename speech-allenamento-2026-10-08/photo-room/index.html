@@ -7,7 +7,11 @@
 <body><header><h1>SIR PHOTO ROOM</h1><p>Archivio fotografico condiviso · Stagione 2026/27</p></header>
 <main><div id="workspace"><div class="card"><div class="row"><div class="grow"><label>Stagione</label><select id="season"><option>2026/27</option><option>2025/26</option></select></div><div class="grow"><label>Squadra</label><select id="team"><option>PERUGIA</option><option>MONZA</option></select></div><button id="addTeam" type="button" class="secondary">+ Squadra</button><div class="grow"><label>Cerca giocatore</label><input id="search" placeholder="Nome, numero o ruolo"></div><button id="new" type="button">+ Giocatore</button><button id="restoreSir" type="button" class="secondary">Recupera foto SIR</button><button id="openRoster" type="button">Importa rosa da link</button><button id="bulk" type="button" class="secondary">Carica più foto</button></div><p class="help">Per una foto da link scegli <b>+ Giocatore</b> oppure <b>Da link</b> sulla scheda. Le foto vengono ridotte automaticamente in WebP a massimo 600 pixel. Sono archiviate in uno spazio privato già esistente su Supabase. Per il caricamento multiplo usa nomi file come <b>Simone Giannelli.jpg</b>: se non esiste la scheda, viene creata.</p><input type="file" id="bulkFile" class="file" accept="image/*" multiple></div>
 <p class="status" id="status"></p><div id="count" class="count"></div><div id="gallery" class="gallery"></div></div></main>
-<div id="modal" class="overlay hidden"><form id="editForm" class="dialog"><h2 id="modalTitle">Giocatore</h2><input id="editId" type="hidden"><label>Nome e cognome</label><input id="editName" maxlength="160" required><label>Numero maglia</label><input id="editNumber" maxlength="12"><label>Ruolo</label><input id="editRole" maxlength="80" placeholder="Palleggiatore, centrale, schiacciatore..."><label for="photoLink">Foto da link (facoltativa)</label>
+<div id="modal" class="overlay hidden"><form id="editForm" class="dialog"><h2 id="modalTitle">Giocatore</h2><input id="editId" type="hidden"><label>Nome e cognome</label><input id="editName" maxlength="160" required><label>Numero maglia</label><input id="editNumber" maxlength="12"><label for="editRole">Ruolo</label><select id="editRole" style="margin-bottom:12px">
+<option value="">Seleziona ruolo</option>
+<option>Palleggiatore</option><option>Opposto</option><option>Schiacciatore</option><option>Centrale</option><option>Libero</option>
+<option value="other">Altro…</option></select>
+<input id="customRole" aria-label="Altro ruolo" maxlength="80" placeholder="Scrivi il ruolo" hidden><label for="photoLink">Foto da link (facoltativa)</label>
 <div class="linkRow"><input id="photoLink" type="url" autocomplete="off" placeholder="https://…/foto.png"><button type="button" class="secondary" id="preview">Anteprima</button></div>
 <p class="help">Incolla il link diretto alla foto. Se il sito blocca il caricamento, copia l’immagine e incollala qui.</p>
 <img id="sample" alt="Anteprima foto" hidden><div id="feedback" role="status"></div><div class="row"><button type="submit">Salva</button><button id="cancel" class="secondary" type="button">Annulla</button></div></form></div>
@@ -61,7 +65,22 @@ $('addTeam').onclick=async()=>{
  finally{busy=false;$('addTeam').disabled=false;}
 };
 $('search').oninput=draw;
-function editor(p){if(busy)return;resetPhoto();link.value='';$('editId').value=p?.id||'';$('editName').value=p?.name||'';$('editNumber').value=p?.jersey_number||'';$('editRole').value=p?.role||'';$('modalTitle').textContent=p?'Modifica giocatore':'Nuovo giocatore';$('modal').classList.remove('hidden');$('editName').focus();}
+function toggleRole(){
+ const custom=$('editRole').value==='other';
+ $('customRole').hidden=!custom;
+ $('customRole').required=custom;
+}
+$('editRole').onchange=()=>{toggleRole();if(!$('customRole').hidden)$('customRole').focus()};
+function showRole(value){
+ const raw=String(value||'').trim();
+ const lower=raw.toLowerCase();
+ const canonical=lower==='alzatore'?'palleggiatore':['schiacciatori','schiaccaitore'].includes(lower)?'schiacciatore':lower;
+ const known=Array.from($('editRole').options).find(o=>o.value!=='other'&&o.value.toLowerCase()===canonical);
+ $('editRole').value=known?known.value:'other';
+ $('customRole').value=known?'':raw;
+ toggleRole();
+}
+function editor(p){if(busy)return;resetPhoto();link.value='';$('editId').value=p?.id||'';$('editName').value=p?.name||'';$('editNumber').value=p?.jersey_number||'';showRole(p?.role);$('modalTitle').textContent=p?'Modifica giocatore':'Nuovo giocatore';$('modal').classList.remove('hidden');$('editName').focus();}
 $('new').onclick=()=>editor(null);
 let pending=false,version=0,photo='',timer,controller;
 const link=$('photoLink'),feedback=$('feedback'),sample=$('sample');
@@ -117,7 +136,7 @@ $('editForm').onsubmit=async e=>{
  busy=true;
  const controls=[...$('editForm').elements];controls.forEach(c=>c.disabled=true);
  try{
-  const result=await request('save',{id:id||undefined,name,jersey_number:$('editNumber').value,role:$('editRole').value,team,season});
+  const result=await request('save',{id:id||undefined,name,jersey_number:$('editNumber').value,role:$('editRole').value==='other'?$('customRole').value.trim():$('editRole').value,team,season});
   id=id||result.id;
   if(photo){
    if(!id)throw Error('Controlla la scheda prima di riprovare.');
