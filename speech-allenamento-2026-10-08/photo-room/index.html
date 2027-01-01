@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SIR PHOTO ROOM</title>
+<style>
+:root{color-scheme:dark;--bg:#0e1420;--panel:#192335;--edge:#35445d;--ink:#f4f7fc;--muted:#a9b5c9;--gold:#e4b65f;--red:#b52235}*{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#111c2c,#0b111c);color:var(--ink);font:15px system-ui,Arial,sans-serif;min-height:100vh}header{padding:27px max(20px,calc((100vw - 1200px)/2));border-bottom:1px solid var(--edge);background:#121c2c}header h1{margin:0;font-size:clamp(25px,4vw,36px);letter-spacing:.07em}header p{margin:5px 0;color:var(--muted)}main{max-width:1200px;margin:auto;padding:25px 20px 60px}.card{background:var(--panel);border:1px solid var(--edge);border-radius:16px;padding:20px;margin:0 0 18px}.row{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.grow{flex:1;min-width:170px}label{display:block;color:var(--muted);font-size:13px;margin:0 0 6px}input,select,button{font:inherit;border-radius:9px;min-height:43px}input,select{width:100%;border:1px solid #53617a;background:#0d1726;color:white;padding:9px 12px}button{background:var(--gold);color:#18202a;font-weight:700;border:0;padding:9px 16px;cursor:pointer}button.secondary{background:#32435d;color:white}button.danger{background:#7c2d3b;color:white}button:disabled{opacity:.5;cursor:wait}.muted{color:var(--muted)}.hidden{display:none!important}.status{min-height:26px;margin:10px 0;color:#e5c27b}.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:15px}.player{border:1px solid var(--edge);border-radius:12px;background:var(--panel);overflow:hidden}.photo{height:215px;display:grid;place-items:center;background:radial-gradient(circle,#304059,#162034);font-size:52px;color:#7e8ba0}.photo img{width:100%;height:100%;object-fit:contain}.info{padding:13px}.info strong{display:block;font-size:17px}.info small{color:var(--muted)}.actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}.actions button{font-size:12px;min-height:36px;padding:7px}.count{margin:12px 0 16px;color:var(--muted)}h2{font-size:18px;margin:0 0 15px}.file{display:none}.help{font-size:12px;color:var(--muted);line-height:1.55}.narrow{max-width:480px;margin:65px auto}.overlay{position:fixed;inset:0;background:#000b;display:grid;place-items:center;padding:20px;z-index:5}.dialog{width:min(100%,520px);background:#1b273b;padding:24px;border:1px solid #53617a;border-radius:16px}.dialog h2{margin-bottom:20px}.dialog input{margin-bottom:12px}.progress{font-size:13px;color:var(--gold);margin-top:8px}a{color:var(--gold)}
+.dialog{max-height:92dvh;overflow:auto;min-width:0}.overlay{grid-template-columns:minmax(0,1fr)}.linkRow{display:flex;gap:6px}.linkRow input{min-width:0;margin:0}.dialog #sample{width:100%;height:clamp(110px,22vh,210px);object-fit:contain;background:#304059;border-radius:10px}#feedback{font-size:14px;color:var(--gold);margin:10px 0}.actions button{padding:6px}
+</style></head>
+<body><header><h1>SIR PHOTO ROOM</h1><p>Archivio fotografico condiviso · Stagione 2026/27</p></header>
+<main><div id="workspace"><div class="card"><div class="row"><div class="grow"><label>Stagione</label><select id="season"><option>2026/27</option><option>2025/26</option></select></div><div class="grow"><label>Squadra</label><select id="team"><option>PERUGIA</option><option>MONZA</option></select></div><button id="addTeam" type="button" class="secondary">+ Squadra</button><div class="grow"><label>Cerca giocatore</label><input id="search" placeholder="Nome, numero o ruolo"></div><button id="new" type="button">+ Giocatore</button><button id="restoreSir" type="button" class="secondary">Recupera foto SIR</button><button id="bulk" type="button" class="secondary">Carica più foto</button></div><p class="help">Per una foto da link scegli <b>+ Giocatore</b> oppure <b>Da link</b> sulla scheda. Le foto vengono ridotte automaticamente in WebP a massimo 600 pixel. Sono archiviate in uno spazio privato già esistente su Supabase. Per il caricamento multiplo usa nomi file come <b>Simone Giannelli.jpg</b>: se non esiste la scheda, viene creata.</p><input type="file" id="bulkFile" class="file" accept="image/*" multiple></div>
+<p class="status" id="status"></p><div id="count" class="count"></div><div id="gallery" class="gallery"></div></div></main>
+<div id="modal" class="overlay hidden"><form id="editForm" class="dialog"><h2 id="modalTitle">Giocatore</h2><input id="editId" type="hidden"><label>Nome e cognome</label><input id="editName" maxlength="160" required><label>Numero maglia</label><input id="editNumber" maxlength="12"><label>Ruolo</label><input id="editRole" maxlength="80" placeholder="Palleggiatore, centrale, schiacciatore..."><label for="photoLink">Foto da link (facoltativa)</label>
+<div class="linkRow"><input id="photoLink" type="url" autocomplete="off" placeholder="https://…/foto.png"><button type="button" class="secondary" id="preview">Anteprima</button></div>
+<p class="help">Incolla il link diretto alla foto. Se il sito blocca il caricamento, copia l’immagine e incollala qui.</p>
+<img id="sample" alt="Anteprima foto" hidden><div id="feedback" role="status"></div><div class="row"><button type="submit">Salva</button><button id="cancel" class="secondary" type="button">Annulla</button></div></form></div>
+<script>
+(()=>{'use strict';
+const base='https://rwfxsbxxykocdcqphfvb.supabase.co/functions/v1/';
+const API=base+'sir-photo-room';
+const $=id=>document.getElementById(id);
+let players=[],teams=[],busy=false;
+const msg=(s)=>{$('status').textContent=s||''};
+function safe(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+async function request(action,data){const res=await fetch(API+'?action='+encodeURIComponent(action),{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});const val=await res.json().catch(()=>({}));if(!res.ok)throw Error(val.error||'Errore');return val;}
+async function refresh(){
+ const [p,t]=await Promise.all([request('list'),request('teams')]);
+ players=p.players||[];teams=t.teams||[];renderTeams();draw();
+}
+function renderTeams(preferred){
+ const season=$('season').value;
+ const prior=preferred||$('team').value;
+ const found=[...new Set(teams.filter(t=>t.season===season).map(t=>t.name))].sort((a,b)=>a.localeCompare(b,'it'));
+ $('team').innerHTML=found.map(n=>'<option value="'+safe(n)+'">'+safe(n)+'</option>').join('');
+ if(found.includes(prior))$('team').value=prior;
+ else if(found.includes('PERUGIA'))$('team').value='PERUGIA';
+}
+
+function visible(){const q=$('search').value.toLocaleLowerCase('it').trim();return players.filter(p=>p.season===$('season').value&&p.team===$('team').value&&(!q||[p.name,p.jersey_number,p.role].some(s=>String(s||'').toLocaleLowerCase('it').includes(q))));}
+function draw(){const list=visible();$('restoreSir').classList.toggle('hidden',$('team').value!=='PERUGIA'||$('season').value!=='2026/27');$('count').textContent=list.length+' giocatori · '+list.filter(p=>p.photo_url).length+' fotografie · '+(list.length-list.filter(p=>p.photo_url).length)+' mancanti';$('gallery').innerHTML=list.length?list.map(p=>'<article class="player"><div class="photo">'+(p.photo_url?'<img loading="lazy" alt="" src="'+safe(p.photo_url)+'">':'N° '+safe(p.jersey_number||'—'))+'</div><div class="info"><strong>'+safe(p.name)+'</strong><small>№ '+safe(p.jersey_number||'—')+' · '+safe(p.role||'Ruolo non indicato')+'</small><div class="actions"><button type="button" class="secondary" data-op="photo" data-id="'+p.id+'">Foto</button><button type="button" class="secondary" data-op="link" data-id="'+p.id+'">Da link</button><button type="button" class="secondary" data-op="edit" data-id="'+p.id+'">Modifica</button><button type="button" class="danger" data-op="delete" data-id="'+p.id+'">Elimina</button></div></div></article>').join(''):'<p class="muted">Nessun giocatore presente. Puoi aggiungere la prima scheda o caricare più foto insieme.</p>';}
+$('season').onchange=()=>{renderTeams();draw();};
+$('team').onchange=draw;
+$('addTeam').onclick=async()=>{
+ if(busy)return;
+ const entered=prompt('Nome della nuova squadra per la stagione '+$('season').value+':');
+ if(entered===null)return;
+ const name=entered.trim().replace(/\s+/g,' ').toLocaleUpperCase('it');
+ if(name.length<2||name.length>100){msg('Inserisci un nome squadra da 2 a 100 caratteri.');return;}
+ busy=true;$('addTeam').disabled=true;
+ try{
+  const result=await request('add-team',{season:$('season').value,name});
+  const t=await request('teams');teams=t.teams||[];
+  renderTeams(result.team.name);$('search').value='';draw();
+  msg(result.already_exists?'Squadra già presente: '+result.team.name:'Squadra '+result.team.name+' aggiunta. Ora puoi inserire giocatori e fotografie.');
+ }catch(e){msg('Non riesco ad aggiungere la squadra: '+e.message);}
+ finally{busy=false;$('addTeam').disabled=false;}
+};
+$('search').oninput=draw;
+function editor(p){if(busy)return;resetPhoto();link.value='';$('editId').value=p?.id||'';$('editName').value=p?.name||'';$('editNumber').value=p?.jersey_number||'';$('editRole').value=p?.role||'';$('modalTitle').textContent=p?'Modifica giocatore':'Nuovo giocatore';$('modal').classList.remove('hidden');$('editName').focus();}
+$('new').onclick=()=>editor(null);
+let pending=false,version=0,photo='',timer,controller;
+const link=$('photoLink'),feedback=$('feedback'),sample=$('sample');
+function resetPhoto(){
+ pending=false;version++;controller?.abort();clearTimeout(timer);photo='';sample.hidden=true;sample.removeAttribute('src');feedback.textContent='';
+}
+async function preview(file){
+ resetPhoto();
+ const v=version;
+ if(!file&&!link.value.trim())return;
+ pending=true;controller=new AbortController();
+ const signal=controller.signal;
+ feedback.textContent='Carico la foto…';
+ const active=controller;const timeout=setTimeout(()=>active.abort(),35000);
+ try{
+  if(!file){
+   let u;
+   try{u=new URL(link.value.trim())}catch{throw Error('Incolla il link completo della foto.')}
+   if(u.protocol!=='https:'||u.username||u.password||u.port)throw Error('Usa un link HTTPS pubblico.');
+   let src=u.href;
+   if(['www.ziraatbankasisporkulubu.com','ziraatbankasisporkulubu.com'].includes(u.hostname)&&u.pathname.startsWith('/Pictures/Features/')){
+    src=base+'sir-ziraat-photo?file='+encodeURIComponent(decodeURIComponent(u.pathname.slice(19)));
+   }
+   const r=await fetch(src,{credentials:'omit',referrerPolicy:'no-referrer',signal,redirect:'error'}).catch(()=>null);
+   if(!r?.ok)throw Error('Foto non raggiungibile. Controlla il link o incolla l’immagine.');
+   if(Number(r.headers.get('content-length'))>10485760)throw Error('La foto supera 10 MB.');
+   file=await r.blob();
+  }
+  if(file.size>10485760||!/^image\/(jpeg|png|webp|gif|avif)$/i.test(file.type))throw Error('Serve una foto fino a 10 MB. Controlla che il link non apra una pagina web.');
+  const result=await compress(file);
+  if(v!==version)return;
+  photo=result;sample.src='data:image/webp;base64,'+result;sample.hidden=false;
+  feedback.textContent=players.find(p=>p.id===$('editId').value)?.photo_url?'Salvando sostituirai la foto attuale.':'Foto pronta. Premi Salva per archiviarla.';
+ }catch(e){if(v===version)feedback.textContent=e.message||'Foto non disponibile.'}
+ finally{if(v===version)pending=false;clearTimeout(timeout)}
+}
+link.oninput=()=>{resetPhoto();if(link.value.trim())timer=setTimeout(()=>preview(),550)};
+link.onpaste=e=>{
+ const file=e.clipboardData?.files?.[0];
+ if(file?.type.startsWith('image/')){e.preventDefault();link.value='';preview(file)}
+};
+$('preview').onclick=()=>preview();
+$('cancel').onclick=()=>{if(!busy){resetPhoto();$('modal').classList.add('hidden')}};
+$('editForm').onsubmit=async e=>{
+ e.preventDefault();if(busy)return;
+ if(pending)return;
+ if(!photo&&link.value.trim()){await preview();return}
+ const name=$('editName').value.trim(),team=$('team').value,season=$('season').value;
+ if(!name||!team){feedback.textContent='Indica squadra e nome del giocatore.';return}
+ let id=$('editId').value;
+ if(!id&&photo&&players.some(p=>p.team===team&&p.season===season&&p.name.toLowerCase()===name.toLowerCase())){
+ feedback.textContent='Giocatore già presente. Usa “Da link” sulla sua scheda.';return}
+ busy=true;
+ const controls=[...$('editForm').elements];controls.forEach(c=>c.disabled=true);
+ try{
+  const result=await request('save',{id:id||undefined,name,jersey_number:$('editNumber').value,role:$('editRole').value,team,season});
+  id=id||result.id;
+  if(photo){
+   if(!id)throw Error('Controlla la scheda prima di riprovare.');
+   $('editId').value=id;
+   try{await request('upload',{id,base64:photo})}
+   catch{await refresh().catch(()=>{});throw Error('Scheda salvata. Foto non caricata, premi Salva per riprovare.')}
+  }
+  $('modal').classList.add('hidden');msg(photo?'Scheda e fotografia salvate.':'Scheda salvata.');resetPhoto();
+  await refresh().catch(()=>msg('Salvataggio riuscito. Ricarica la pagina per aggiornare la rosa.'));
+ }catch(err){feedback.textContent=err.message}finally{busy=false;controls.forEach(c=>c.disabled=false)}
+};
+async function compress(file){const bitmap=await createImageBitmap(file);const ratio=Math.min(1,600/Math.max(bitmap.width,bitmap.height));const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();const blob=await new Promise(r=>canvas.toBlob(r,'image/webp',.79));if(!blob||blob.size>524288)throw Error('Non riesco a ottimizzare questa fotografia.');return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=reject;reader.readAsDataURL(blob);});}
+async function sendPhoto(id,file){const base64=await compress(file);await request('upload',{id,base64});}
+$('gallery').onclick=async e=>{const btn=e.target.closest('button[data-op]');if(!btn||busy)return;const p=players.find(x=>x.id===btn.dataset.id);if(!p)return;if(btn.dataset.op==='link'){editor(p);link.focus();return}if(btn.dataset.op==='edit')return editor(p);if(btn.dataset.op==='delete'){if(!confirm('Eliminare '+p.name+' e la sua fotografia?'))return;busy=true;try{await request('delete',{id:p.id});msg('Giocatore eliminato.');await refresh();}catch(err){msg(err.message);}finally{busy=false;}return;}if(btn.dataset.op==='photo'){const input=document.createElement('input');input.type='file';input.accept='image/*';input.onchange=async()=>{if(!input.files?.[0])return;busy=true;msg('Caricamento fotografia di '+p.name+'...');try{await sendPhoto(p.id,input.files[0]);msg('Fotografia salvata.');await refresh();}catch(err){msg(err.message);}finally{busy=false;}};input.click();}};
+
+$('restoreSir').onclick=async()=>{
+ if(busy)return;
+ if(!confirm('Provo a recuperare le foto esistenti dei giocatori SIR dal sistema PREPARA MATCH. Le foto gia archiviate non saranno sostituite. Continuare?'))return;
+ busy=true;$('restoreSir').disabled=true;let done=0,skipped=0;const failures=[];
+ try{
+  msg('Verifica delle fotografie SIR...');
+  const res=await fetch(base+'match-story-api?action=perugia-roster');
+  if(!res.ok)throw Error('Rosa SIR temporaneamente non disponibile');
+  const data=await res.json();
+  const byName=new Map((data.players||[]).map(x=>[String(x.name||'').trim().toLocaleLowerCase('it'),x]));
+  const targets=players.filter(p=>p.team==='PERUGIA'&&p.season==='2026/27'&&!p.photo_path);
+  for(const p of targets){
+   const src=byName.get(p.name.trim().toLocaleLowerCase('it'));
+   if(!src?.image){skipped++;continue;}
+   try{
+    const url=new URL(src.image);
+    if(url.protocol!=='https:'||url.hostname!=='www.sirsafetyperugia.it'||!url.pathname.startsWith('/assets/img/players/'))throw Error('fonte non riconosciuta');
+    const path=url.pathname;
+    const fetchPhoto=base+'match-story-api?action=perugia-photo&path='+encodeURIComponent(path);
+    msg('Recupero '+(done+skipped+failures.length+1)+'/'+targets.length+': '+p.name);
+    const img=await fetch(fetchPhoto);
+    if(!img.ok)throw Error('foto non disponibile');
+    const blob=await img.blob();
+    if(blob.size<400||blob.size>8*1024*1024)throw Error('file non valido');
+    const photoFile=new File([blob],p.name+'.png',{type:blob.type||'image/png'});
+    await sendPhoto(p.id,photoFile);
+    done++;
+   }catch(e){failures.push(p.name);}
+  }
+  await refresh();
+  msg('Recuperate '+done+' foto. '+(skipped+failures.length)+' non disponibili. '+(failures.length?'Da verificare: '+failures.join(', ')+'.':''));
+ }catch(e){msg('Recupero interrotto: '+e.message);}
+ finally{busy=false;$('restoreSir').disabled=false;}
+};
+$('bulk').onclick=()=>$('bulkFile').click();
+$('bulkFile').onchange=async e=>{const files=Array.from(e.target.files||[]);if(!files.length)return;e.target.value='';if(!confirm('Importare '+files.length+' fotografie in '+$('team').value+' '+$('season').value+'?'))return;let done=0;busy=true;const errors=[];const season=$('season').value,team=$('team').value;for(const f of files){try{let name=f.name.replace(/\.[^.]+$/,'').replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim();if(!name||name.length<2)throw Error('Nome file non valido');let p=players.find(x=>x.season===season&&x.team===team&&x.name.toLocaleLowerCase('it')===name.toLocaleLowerCase('it'));if(!p){const res=await request('save',{season,team,name});p={id:res.id,name,season,team};players.push(p);}msg('Foto '+(done+1)+'/'+files.length+': '+name);await sendPhoto(p.id,f);done++;}catch(err){errors.push(f.name+': '+err.message);}}busy=false;await refresh().catch(()=>{});msg('Importate '+done+' foto su '+files.length+'.'+(errors.length?' Problemi: '+errors.join('; ').slice(0,320):''));};
+refresh().catch(e=>{msg(e.message);});
+})();
+</script></body></html>
