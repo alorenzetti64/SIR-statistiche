@@ -13,10 +13,9 @@
 <img id="sample" alt="Anteprima foto" hidden><div id="feedback" role="status"></div><div class="row"><button type="submit">Salva</button><button id="cancel" class="secondary" type="button">Annulla</button></div></form></div>
 <dialog id="rosterBox" class="dialog" aria-labelledby="rosterHeading">
 <div class="row"><h2 class="grow" id="rosterHeading">Importa rosa da link</h2><button class="secondary" id="closeRoster">Chiudi</button></div>
-<label for="rosterLink">Pagina della squadra con nomi e foto</label>
-<div class="row"><input class="grow" type="url" id="rosterLink" placeholder="https://…" autocomplete="off"><button id="readRoster">Leggi rosa</button></div>
-<button id="ziraat" class="secondary">Usa la pagina dello Ziraat</button>
-<p class="help">Funziona con lo Ziraat e con le pagine compatibili che consentono la lettura delle foto. Controlla nomi e squadra prima di importare.</p>
+<label for="rosterLink">Link alla rosa della squadra</label>
+<div class="row"><input class="grow" type="url" id="rosterLink" placeholder="https://…/squadra/roster" autocomplete="off"><button id="readRoster">Leggi rosa</button></div>
+<p class="help">Incolla il link pubblico della rosa, poi scegli la squadra in archivio o scrivi un nuovo nome. Alcuni siti impediscono la lettura automatica.</p><button hidden id="anotherTeam" type="button">Importa un’altra squadra</button>
 <div id="destination" hidden><label for="targetTeam" id="teamLabel"></label><input id="targetTeam" list="knownTeams" maxlength="100" placeholder="Scegli o scrivi il nome della squadra"><datalist id="knownTeams"></datalist></div>
 <div class="row" id="rosterBar"><div class="grow" id="rosterMsg" role="status"></div><button id="importAll" disabled>Importa rosa</button></div>
 <div id="candidates"></div></dialog>
@@ -177,22 +176,37 @@ const key=s=>s.toLowerCase().replace(/ı/g,'i').normalize('NFD').replace(/\p{M}/
 const target=()=>dest.value.trim().replace(/\s+/g,' ').toLocaleUpperCase('it');
 const existing=n=>players.find(p=>p.season===season&&p.team===target()&&key(p.name)===key(n));
 const roles={'Pasör':'Palleggiatore','Pasör Çaprazı':'Opposto','Orta Oyuncu':'Centrale','Smaçör':'Schiacciatore','Libero':'Libero'};
+const sourceURL=(u,kind)=>base+'sir-roster-source?kind='+kind+'&url='+encodeURIComponent(u);
 function scan(html,u,z){
  const t=document.createElement('template');t.innerHTML=html;
+ const root=t.content;
+ root.querySelectorAll('script,style,noscript,iframe,nav,footer,form').forEach(n=>n.remove());
+ root.querySelectorAll('br').forEach(n=>n.replaceWith(' '));
  const list=[],seen=new Set();
- const nodes=t.content.querySelectorAll(z?'.-pp-item':'article,figure,li,[class*="player" i],[class*="athlete" i],[class*="roster" i],[class*="giocatore" i],.card');
- for(const card of nodes){
-  if(card.querySelectorAll('img').length!==1)continue;
-  const pic=card.querySelector('img'),raw=pic.dataset.src||pic.dataset.lazySrc||pic.getAttribute('src');
-  const name=(card.querySelector(z?'h3':'[itemprop="name"],[class*="name" i],h3,h4,h2,figcaption')?.textContent||pic.alt||'').trim().replace(/\s+/g,' ');
-  if(!raw||name.length<2||name.length>100||!/\p{L}/u.test(name))continue;
+ const layouts=['.-pp-item','a.giocatore-link','.gb-giocatore-card','.bdt-member-item-wrapper','.tmb a[href*="/player/"]'];
+ const special=layouts.find(s=>root.querySelectorAll(s).length>=2);
+ const generic='[class*="player" i],[class*="athlete" i],[class*="roster" i],[class*="giocatore" i],[class*="joueur" i],[class*="oyuncu" i],[class*="zawodnik" i],.team-member,.member,.card,[itemtype*="Person"],article,figure,li';
+ for(const card of root.querySelectorAll(special||generic)){
+  if(card.matches('.gb-giocatore-card')&&!card.querySelector('.gb-player'))continue;
+  const txt=sel=>card.querySelector(sel)?.textContent.trim().replace(/\s+/g,' ')||'';
+  const pic=card.querySelector('img');
+  if(!special&&card.querySelectorAll('img').length>1)continue;
+  const bg=card.querySelector('[style*="url("]')?.getAttribute('style')||card.getAttribute('style')||'';
+  let raw=pic?.dataset.src||pic?.dataset.lazySrc||pic?.dataset.original||pic?.getAttribute('src')||bg.match(/url\(['"]?([^'")]+)/i)?.[1];
+  if(!raw||/placeholder|default-avatar/i.test(raw)||(!special&&/(?:^|[\/_-])(logo|sponsor)(?:[\/_.-]|$)/i.test(raw)))continue;
+  if(card.matches('.gb-giocatore-card'))raw=card.querySelector('source[type="image/webp"]')?.getAttribute('srcset')?.split(' ')[0]||raw;
+  const heading=card.querySelector('.t-entry-title');
+  const name=(card.getAttribute('aria-label')||heading?.firstChild?.textContent||txt('.gb-name,.bdt-member-name,[itemprop="name"],[class*="name" i],.nome,.nom,h3,h4,h2,figcaption')||pic?.alt||'').trim().replace(/\s+/g,' ');
+  if(name.length<2||name.length>100||!/\p{L}/u.test(name))continue;
+  let role=roles[card.querySelector('b')?.parentElement.textContent.split(':').pop().trim()]||txt('.gb-ruolo,.bdt-member-role,.t-entry-cf-ruolo,.DatiGiocatore h4,.role,.position,.ruolo').replace(/\p{Regional_Indicator}/gu,'').trim();
+  if(/allenator|coach|staff|preparatore|dirigente|medico|fisioterap/i.test(role))continue;
+  const number=txt('.NumeroGiocatore,.gb-numero,.t-entry-cf-sp_number,.jersey-number,.player-number').match(/^\D*(\d{1,3})$/)?.[1];
   try{
    const img=new URL(raw,u);
    if(img.protocol!=='https:'||img.port||img.username||img.password||seen.has(img.href))continue;
-   if(z&&!img.pathname.startsWith('/Pictures/Features/'))continue;
-   const role=z?roles[card.querySelector('b')?.parentElement.textContent.split(':').pop().trim()]||'':'';
    seen.add(img.href);
-   list.push({name,role,src:z?base+'sir-ziraat-photo?file='+encodeURIComponent(decodeURIComponent(img.pathname.split('/').pop())):img.href});
+   const src=z&&img.pathname.startsWith('/Pictures/Features/')?base+'sir-ziraat-photo?file='+encodeURIComponent(decodeURIComponent(img.pathname.split('/').pop())):sourceURL(img.href,'photo');
+   list.push({name,role,number:number?String(Number(number)):'',src});
   }catch{}
  }
  if(list.length>60)throw Error('Troppi risultati. Scegli la pagina della sola prima squadra.');
@@ -200,7 +214,7 @@ function scan(html,u,z){
  return list;
 }
 function clearBatch(){
- run++;abort?.abort();batch=[];$('candidates').replaceChildren();go.disabled=true;go.textContent='Importa rosa';
+ $('anotherTeam').hidden=true;run++;abort?.abort();batch=[];$('candidates').replaceChildren();go.disabled=true;go.textContent='Importa rosa';
  $('destination').hidden=true;note.textContent='';
 }
 $('openRoster').onclick=()=>{
@@ -214,7 +228,7 @@ box.onclose=clearBatch;
 $('closeRoster').onclick=()=>box.close();
 urlField.oninput=clearBatch;
 urlField.onkeydown=e=>{if(e.key==='Enter')$('readRoster').click()};
-$('ziraat').onclick=()=>{urlField.value='https://www.ziraatbankasisporkulubu.com/tr/oyuncularimizefeler';$('readRoster').click()};
+$('anotherTeam').onclick=()=>{clearBatch();urlField.value='';box.scrollTop=0;urlField.focus()};
 function review(){
  if(writing)return;
  let count=0,waiting=0,failed=0;
@@ -233,7 +247,7 @@ function row(x){
  const el=document.createElement('div');el.className='candidate';
  el.innerHTML='<input type="checkbox" disabled checked><img alt=""><div><input type="text" maxlength="160" aria-label="Nome giocatore"><small></small><small>Caricamento…</small></div>';
  x.check=el.firstChild;x.check.setAttribute('aria-label','Includi '+x.name);x.field=el.querySelector('input[type=text]');x.field.value=x.name;
- x.state=el.querySelector('small:last-child');el.querySelector('small').textContent=x.role;
+ x.state=el.querySelector('small:last-child');el.querySelector('small').textContent=[x.number?'N° '+x.number:'',x.role].filter(Boolean).join(' · ');
  x.img=el.querySelector('img');x.check.onchange=x.field.oninput=review;
  $('candidates').append(el);
 }
@@ -246,14 +260,27 @@ $('readRoster').onclick=async()=>{
  clearBatch();const v=run;abort=new AbortController();const signal=abort.signal;
  let u;try{u=new URL(urlField.value.trim())}catch{}
  if(!u||u.protocol!=='https:'||u.port||u.username||u.password){note.textContent='Incolla un link HTTPS alla pagina della rosa.';return}
- const z=/^(www\.)?ziraatbankasisporkulubu\.com$/.test(u.hostname);
- if(z&&!/^\/(tr\/(oyuncularimizefeler|efeler-ligi|takimlarimiz))?\/?$/i.test(u.pathname)){note.textContent='Per la prima squadra premi “Usa la pagina dello Ziraat”.';return}
+ let z=/^(www\.)?ziraatbankasisporkulubu\.com$/.test(u.hostname);
+ if(z&&!['/','/tr/oyuncularimizefeler','/tr/efeler-ligi','/tr/takimlarimiz'].includes(u.pathname.replace(/\/$/,'')||'/'))z=false;
  note.textContent='Lettura della rosa…';
  try{
-  const html=await (await download(z?base+'sir-ziraat-photo?roster=1':u.href,signal,3000000)).text();
+  let html;
+  if(z)html=await (await download(base+'sir-ziraat-photo?roster=1',signal,3000000)).text();
+  else{
+   try{
+    const page=JSON.parse(await (await download(sourceURL(u.href,'page'),signal,5000000)).text());
+    html=page.html;u=new URL(page.url);
+   }catch(e){
+    if(signal.aborted||!/^([a-z0-9-]+\.)+[a-z]{2,63}$/.test(u.hostname))throw e;
+    html=await (await download(u.href,signal,3000000)).text();
+   }
+  }
   if(v!==run)return;
   batch=scan(html,u,z);
-  dest.value=z?(Array.from($('team').options).find(o=>/ZIRAAT/.test(key(o.value).toUpperCase()))?.value||'ZIRAAT'):'';
+  const proposal=z?'ZIRAAT':u.hostname==='www.trentinovolley.it'&&u.pathname.includes('/squadrasuperlega/')?'TRENTO':u.hostname==='www.modenavolley.it'&&u.pathname.includes('/roster-superlega/')?'MODENA':u.hostname==='www.verovolley.com'&&u.pathname.includes('/superlega/')?'MONZA':u.hostname==='www.lubevolley.it'&&u.pathname.includes('/roster/')?'CIVITANOVA':'';
+  dest.value=proposal;
+  if(proposal==='ZIRAAT')dest.value=Array.from($('team').options).find(o=>key(o.value).includes('ziraat'))?.value||proposal;
+  
   $('destination').hidden=false;batch.forEach(row);review();
   const queue=batch.slice();
   async function worker(){
@@ -290,7 +317,7 @@ go.onclick=async()=>{
    try{
     let p=existing(name);
     if(!p){
-     const result=await request('save',{season,team,name,role:x.role});
+     const result=await request('save',{season,team,name,role:x.role,jersey_number:x.number});
      if(!result.id)throw Error();
      p={id:result.id,team,name,season,role:x.role};players.push(p);
     }
@@ -300,13 +327,17 @@ go.onclick=async()=>{
   }
   await refresh();renderTeams(team);$('search').value='';draw();
   msg(team+' · '+count+' foto salvate su '+chosen.length+'.');
-  if(count===chosen.length)box.close();
+  if(count===chosen.length){
+   note.textContent=$('status').textContent;
+   $('anotherTeam').hidden=false;box.scrollTop=0;
+   $('knownTeams').innerHTML=Array.from($('team').options,o=>'<option value="'+safe(o.value)+'"></option>').join('');
+  }
   else note.textContent=$('status').textContent+' Riprova per le foto rimaste.';
  }catch(e){note.textContent='Controlla la rosa. '+e.message}
  finally{
   busy=writing=false;controls.forEach(c=>c.disabled=false);
   for(const x of batch)if(x.done)x.field.disabled=x.check.disabled=true;
-  go.textContent='Riprova ('+(chosen.length-count)+')';go.disabled=count===chosen.length;
+  go.textContent=count===chosen.length?'Importazione completata':'Riprova ('+(chosen.length-count)+')';go.disabled=count===chosen.length;
  }
 };
 
